@@ -291,7 +291,7 @@ function grade(id, ok, soft, hes, p) {
     if (r[9] >= 4 && r[4] > 0) { r[4]--; r[9] = 0; }
     if (node && P.err[node] && P.err[node][id]) { const dk = today(), eo = P.errOk[id]; if (p.ty || (eo && eo !== dk)) { delete P.err[node][id]; delete P.errOk[id]; } else P.errOk[id] = dk; }
     r[11] = 0;
-    r[1] = t + Math.round(S * DAY);
+    r[1] = Math.max(t + Math.round(S * DAY), dayStart() + DAY); /* answered right today → not due again before tomorrow */
   } else {
     r[2]++; S = Math.max(.15, (S || .5) * (p.x ? .7 : .5)); r[8] = (r[8] || 0) + 1; r[9] = 0; r[1] = t; if (p.x) r[11] = 1; delete P.errOk[id];
     if (p.f) r[10] = (r[10] || 0) + 1;
@@ -1642,13 +1642,13 @@ function dailyPlan() {
   const heavy = due > 80, hardToday = P.ses.some(x => x.m === "flags" && x.t >= dayStart());
   const nx = nextOpen();
   const items = [
-    { k: "rv", t: "راجع المستحق كله", got: rvDone, need: dueTarget, go: review, unit: "سؤال مراجعة", skip: !dueTarget },
+    { k: "rv", t: "راجع المستحق كله", got: rvDone, need: dueTarget, go: review, unit: "سؤال مراجعة", skip: !dueTarget, doneIf: due === 0 },
     { k: "gr", t: "جرعة الجرامر", got: td.gr || 0, need: 12, go: () => gramDose(12), unit: "سؤال جرامر", skip: !gramRows().some(r => r.open || r.g) },
     heavy ? { k: "nw", t: "مفيش جديد النهارده — المستحق كتير، خليه يوم تثبيت", got: 1, need: 1, rest: 1 }
       : { k: "nw", t: nx ? `جديد: «${C.nodes[nx].title}» (خطوة أو اتنين)` : "جديد: خطوة في وحدة", got: td.nw || 0, need: 15, go: () => nx ? openNode(nx) : home(), unit: "سؤال جديد" },
     { k: "hd", t: "تمرين على الصعب", got: hardToday ? 1 : 0, need: 1, go: weakView, unit: "جلسة", skip: !hardAll().length }
   ].filter(x => !x.skip);
-  items.forEach(x => { x.done = x.got >= x.need; });
+  items.forEach(x => { x.done = x.got >= x.need || !!x.doneIf; });
   const nDone = items.filter(x => x.done).length, extra = (td.a || 0) - items.reduce((a, x) => a + (x.unit === "جلسة" || x.rest ? 0 : x.need), 0);
   return { items, nDone, all: nDone === items.length, extra, total: td.a || 0 };
 }
