@@ -245,12 +245,12 @@ const lvl = id => (P.s[id] ? P.s[id][0] : 0);
 const known = id => !!P.s[id] && P.s[id][0] > 0;
 const TRIV = new Set(window.ANDIAMO_TRIVIAL || []);
 const DELC = new Set();
-/* an item is only reviewed/quizzed if you actually studied its unit (old quick placement passes don't count),
-   unless you marked it yourself (hard ★, long-press, typed in) */
+/* an item is only reviewed/quizzed if you actually studied its unit (old quick placement passes don't count).
+   Words you long-pressed or typed in yourself are always in play. */
 function studiedNode(n) { const st = P.n[n]; if (!C.nodes[n]) return true; if (C.nodes[n].kind === "review") return true; return !!(st && (st.learn || st.prac || st.done || st.skip || st.sheet || st.test || st.story)); }
 let ITEMNODES = null;
 function nodesOf(id) { if (!ITEMNODES) { ITEMNODES = {}; Object.values(C.nodes).forEach(n => (n.items || []).forEach(i => (ITEMNODES[i] || (ITEMNODES[i] = [])).push(n.id))); } return ITEMNODES[id] || [C.items[id].node]; }
-const inPlay = id => { const it = C.items[id]; if (!it.node || it.custom || it.wordItem) return true; if (P.s[id] && P.s[id][4]) return true; return nodesOf(id).some(studiedNode); };
+const inPlay = id => { const it = C.items[id]; if (!it.node || it.custom || it.wordItem) return true; return nodesOf(id).some(studiedNode); }; /* even ★ items wait until you study their unit (many stars came from the old buggy reviews) */
 const live = id => C.items[id] && !TRIV.has(id) && !DELC.has(id) && inPlay(id);
 /* items you type in yourself: a word, a phrase or a whole pasted sentence */
 function customItem(i, text, ar) {
@@ -1403,43 +1403,65 @@ function wordItem(l) {
 }
 let LPT = 0, LPX = 0, LPY = 0, LPFIRED = 0;
 function closeWpop() { document.querySelectorAll(".wpop").forEach(x => x.remove()); }
+/* find the word under a point. Works inside buttons/answer options too (where the browser's caret API gives no text node) */
+function wordsIn(el) {
+  const out = [], tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest(".ar,.small,script,style,.wpop") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  let n; const re = /[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’]*/g;
+  while ((n = tw.nextNode())) { let m; re.lastIndex = 0; while ((m = re.exec(n.textContent))) out.push({ node: n, a: m.index, b: m.index + m[0].length, w: m[0].replace(/['’]+$/, "") }); }
+  return out;
+}
 function wordAt(x, y) {
-  let node, off;
-  if (document.caretPositionFromPoint) { const p = document.caretPositionFromPoint(x, y); if (!p) return null; node = p.offsetNode; off = p.offset; }
-  else if (document.caretRangeFromPoint) { const r = document.caretRangeFromPoint(x, y); if (!r) return null; node = r.startContainer; off = r.startOffset; }
-  if (!node || node.nodeType !== 3) return null;
-  const t = node.textContent, isL = ch => /[A-Za-zÀ-ÿ'’]/.test(ch);
-  let a = off, b = off; while (a > 0 && isL(t[a - 1])) a--; while (b < t.length && isL(t[b])) b++;
-  const w = t.slice(a, b).replace(/^['’]+|['’]+$/g, ""); if (w.length < 2 || !/[A-Za-zÀ-ÿ]/.test(w)) return null;
-  const pe = node.parentElement, blk = pe.closest(".it") || pe.closest("p,td,li,.q,.opt,.ex,div") || pe;
-  const cl = blk.cloneNode(true); cl.querySelectorAll(".ar,.small,button").forEach(x => x.remove());
-  return { w, ctx: (cl.textContent || "").replace(/\s+/g, " ").trim().slice(0, 140), el: pe };
+  const el0 = document.elementFromPoint(x, y); if (!el0 || el0.closest(".wpop,input,textarea")) return null;
+  const blk = el0.closest(".opt,.tile,.it,p,td,li,.q,.ex,h1,h2,h3,label") || el0;
+  const ws = wordsIn(blk); if (!ws.length) return null;
+  let hit = -1, best = 1e9;
+  ws.forEach((o, i) => { const r = document.createRange(); r.setStart(o.node, o.a); r.setEnd(o.node, o.b); for (const q of r.getClientRects()) { if (x >= q.left - 2 && x <= q.right + 2 && y >= q.top - 3 && y <= q.bottom + 3) { hit = i; best = 0; } else if (best) { const d = Math.hypot(Math.max(q.left - x, 0, x - q.right), Math.max(q.top - y, 0, y - q.bottom)); if (d < best && d < 14) { best = d; hit = i; } } } });
+  if (hit < 0) return null;
+  const words = ws.map(o => o.w).filter(w => w.length);
+  return { words, i: hit, ctx: words.join(" ").slice(0, 160), el: ws[hit].node.parentElement };
 }
 function wordPop(x, y) {
   const hit = wordAt(x, y); if (!hit) return false;
   closeWpop();
-  const l = lemmaOf(hit.w) || hit.w.toLowerCase(), ar = meaningOf(l);
+  let a = hit.i, b = hit.i;
   const qc = hit.el.closest("#qc"), hidden = qc && !qc.querySelector(".fb") || (hit.el.closest(".ws") && !document.querySelector(".ws .ans b"));
-  const itemMatch = Object.values(C.items).find(it => !it.wordItem && it.kind !== "d" && plain(it.it) === plain(hit.w));
-  const marked = !!P.wd[l];
-  const d = document.createElement("div"); d.className = "wpop";
-  d.innerHTML = `<b class="it">${esc(hit.w)}</b>${l !== hit.w.toLowerCase() ? ` <span class="small">← ${I(l)}</span>` : ""}<div class="wm">${ar ? (hidden ? "المعنى هيظهر بعد ما تجاوب" : esc(ar)) : `<span class="small">مش في القاموس لسه — هتتحفظ بالجملة بتاعتها</span>`}</div><div class="row"><button class="btn sm" data-wadd>${marked ? "شيلها من الصعب" : "صعبة ★"}</button><button class="btn sm plain" data-wx>✕</button></div>`;
-  document.body.appendChild(d);
-  const W = d.offsetWidth, H = d.offsetHeight; d.style.left = Math.max(6, Math.min(innerWidth - W - 6, x - W / 2)) + "px"; d.style.top = Math.max(6, y - H - 14 < 6 ? y + 18 : y - H - 14) + scrollY + "px";
-  d.querySelector("[data-wx]").onclick = closeWpop;
-  d.querySelector("[data-wadd]").onclick = () => {
-    if (marked) { emit("wd", { w: l, v: 0 }); toast("اتشالت"); }
-    else {
-      emit("wd", { w: l, v: 1, c: hit.ctx });
-      if (itemMatch) { emit("hd", { i: itemMatch.id, v: Math.min(3, hardLv(itemMatch.id) + 1) }); if (!known(itemMatch.id)) emit("seed", { ids: [itemMatch.id] }); }
-      toast(ar ? "اتضافت لكلماتك الصعبة — هتجيلك في المراجعة" : "اتحفظت مع جملتها في كلماتك الصعبة");
-    }
-    closeWpop();
+  const d = document.createElement("div"); d.className = "wpop"; document.body.appendChild(d);
+  const place = () => { const W = d.offsetWidth, H = d.offsetHeight; d.style.left = Math.max(6, Math.min(innerWidth - W - 6, x - W / 2)) + "px"; d.style.top = (y - H - 14 < 6 ? y + 18 : y - H - 14) + scrollY + "px"; };
+  const draw = () => {
+    const phrase = hit.words.slice(a, b + 1).join(" "), single = a === b;
+    const l = single ? (lemmaOf(phrase) || phrase.toLowerCase()) : phrase.toLowerCase();
+    const ar = single ? meaningOf(l) : (Object.values(C.items).find(it => plain(it.it) === plain(phrase)) || {}).ar || hit.words.slice(a, b + 1).map(w => meaningOf(lemmaOf(w))).filter(Boolean).join(" + ");
+    const marked = single && !!P.wd[l];
+    d.innerHTML = `<div class="row" style="gap:6px;align-items:center;flex-wrap:nowrap"><button class="btn sm plain" data-wl ${a > 0 ? "" : "disabled"} title="ضم الكلمة اللي قبلها">＋→</button><b class="it" dir="ltr" style="flex:1;text-align:center">${esc(phrase)}</b><button class="btn sm plain" data-wr ${b < hit.words.length - 1 ? "" : "disabled"} title="ضم الكلمة اللي بعدها">←＋</button></div>
+    ${single && l !== phrase.toLowerCase() ? `<div class="small" style="text-align:center">← ${I(l)}</div>` : ""}
+    <div class="wm">${ar ? (hidden ? "المعنى هيظهر بعد ما تجاوب" : esc(ar)) : `<span class="small">${single ? "مش في القاموس — هتتحفظ بجملتها" : "عبارة — اكتب معناها لو عارفه"}</span>`}</div>
+    ${single ? "" : `<input id="wpAr" placeholder="المعنى (اختياري)" value="${hidden ? "" : esc(ar || "")}" style="width:100%;margin-bottom:8px">`}
+    <div class="row"><button class="btn sm" data-wadd>${marked ? "شيلها من الصعب" : single ? "صعبة ★" : "احفظ العبارة صعبة ★"}</button><button class="btn sm plain" data-wx>✕</button></div>
+    <p class="small" style="margin:4px 0 0">＋ عشان تعلّم كلمتين أو تلاتة مع بعض</p>`;
+    place();
+    d.querySelector("[data-wx]").onclick = closeWpop;
+    d.querySelector("[data-wl]").onclick = () => { if (a > 0) { a--; draw(); } };
+    d.querySelector("[data-wr]").onclick = () => { if (b < hit.words.length - 1) { b++; draw(); } };
+    d.querySelector("[data-wadd]").onclick = () => {
+      if (single) {
+        const itemMatch = Object.values(C.items).find(it => !it.wordItem && it.kind !== "d" && plain(it.it) === plain(phrase));
+        if (marked) { emit("wd", { w: l, v: 0 }); toast("اتشالت"); }
+        else { emit("wd", { w: l, v: 1, c: hit.ctx }); if (itemMatch) { emit("hd", { i: itemMatch.id, v: Math.min(3, hardLv(itemMatch.id) + 1) }); if (!known(itemMatch.id)) emit("seed", { ids: [itemMatch.id] }); } toast(meaningOf(l) ? "اتضافت للصعب — هتجيلك في المراجعة" : "اتحفظت مع جملتها في الصعب"); }
+      } else {
+        const itemMatch = Object.values(C.items).find(it => !it.wordItem && plain(it.it) === plain(phrase));
+        if (itemMatch) { emit("hd", { i: itemMatch.id, v: Math.min(3, hardLv(itemMatch.id) + 1) }); if (!known(itemMatch.id)) emit("seed", { ids: [itemMatch.id] }); }
+        else emit("cu", { i: rid(8), it: phrase, ar: (d.querySelector("#wpAr").value || "").trim().slice(0, 300) });
+        toast("العبارة اتحفظت في الصعب — هتجيلك في المراجعة");
+      }
+      closeWpop();
+    };
   };
+  draw();
   return true;
 }
 document.addEventListener("pointerdown", e => {
-  if (e.button > 0 || e.target.closest("input,textarea,.wpop,select")) return;
+  if (e.target.closest(".wpop")) return;
+  if (e.button > 0 || e.target.closest("input,textarea,select")) return;
   if (!e.target.closest(".wpop")) closeWpop();
   clearTimeout(LPT); LPX = e.clientX; LPY = e.clientY; LPFIRED = 0;
   LPT = setTimeout(() => { if (wordPop(LPX, LPY)) { LPFIRED = Date.now(); if (navigator.vibrate) try { navigator.vibrate(15); } catch (x) { } } }, 480);
@@ -1765,7 +1787,7 @@ function bench(n) {
   EV = ev; const t = performance.now(); replay(); const ms = performance.now() - t; const bytes = JSON.stringify(ev).length;
   EV = keep; replay(); return { events: n, replayMs: Math.round(ms), MB: +(bytes / 1e6).toFixed(2) };
 }
-window.__andiamo = { selftest, bench, ct: (v, a, s) => checkTyped(v, a, s), pick: (id, L) => pickType(id, L), n: () => EV.length, learned: () => learnedIds().length, up: () => UPQ.size, sync: k => sync(k), status: () => STATUS.state + "|" + STATUS.msg, stats: () => P.stats.a };
+window.__andiamo = { wa: (x, y) => { const h = wordAt(x, y); return h && { w: h.words[h.i], n: h.words.length }; }, selftest, bench, ct: (v, a, s) => checkTyped(v, a, s), pick: (id, L) => pickType(id, L), n: () => EV.length, learned: () => learnedIds().length, up: () => UPQ.size, sync: k => sync(k), status: () => STATUS.state + "|" + STATUS.msg, stats: () => P.stats.a };
 (async () => {
   app.innerHTML = `<p class="mute">بيحمّل تقدّمك…</p>`;
   await loadLocal();
