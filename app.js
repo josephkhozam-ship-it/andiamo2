@@ -280,6 +280,7 @@ function gStat(rule, ok) { const g = P.gstat[rule] || (P.gstat[rule] = { a: 0, c
 function grade(id, ok, soft, hes, p) {
   p = p || {};
   const r = R(id), t = nowM(), node = C.items[id] && C.items[id].node;
+  if (!p.real && (r[4] > 0 || (r[2] >= 3 && !r[12]) || (C.items[id] && C.items[id].custom))) dayCat("hd", ok); /* counts toward "practice the hard list" */
   if (!p.real) { if (isGramItem(id)) { dayCat("gr", ok); if (isGramNode(node)) gStat(node, ok); } else if (r[7] && r[7] < dayStart() && (r[2] + r[3]) > 0) dayCat("rv", ok); else dayCat("nw", ok); }
   let S = r[6] || (r[0] ? [0, .6, 1.5, 3, 6, 12, 25, 50][r[0]] : 0);
   if (ok) {
@@ -1646,14 +1647,14 @@ Object.assign(PAGES, { exams: "امتحانات المستوى" });
 /* ================= v2: today's plan note (1. 2. 3.) — tracked live ================= */
 function dailyPlan() {
   const td = P.days[today()] || {}, due = dueIds().length, rvDone = td.rv || 0, dueTarget = Math.min(80, rvDone + due);
-  const heavy = due > 80, hardToday = P.ses.some(x => x.m === "flags" && x.t >= dayStart());
+  const heavy = due > 80, hardN = hardAll().length, hardNeed = Math.min(15, hardN);
   const nx = nextOpen();
   const items = [
     { k: "rv", t: "راجع المستحق كله", got: rvDone, need: dueTarget, go: review, unit: "سؤال مراجعة", skip: !dueTarget, doneIf: due === 0 },
     { k: "gr", t: "جرعة الجرامر", got: td.gr || 0, need: 12, go: () => gramDose(12), unit: "سؤال جرامر", skip: !gramRows().some(r => r.open || r.g) },
     heavy ? { k: "nw", t: "مفيش جديد النهارده — المستحق كتير، خليه يوم تثبيت", got: 1, need: 1, rest: 1 }
       : { k: "nw", t: nx ? `جديد: «${C.nodes[nx].title}» (خطوة أو اتنين)` : "جديد: خطوة في وحدة", got: td.nw || 0, need: 15, go: () => nx ? openNode(nx) : home(), unit: "سؤال جديد" },
-    { k: "hd", t: "تمرين على الصعب", got: hardToday ? 1 : 0, need: 1, go: weakView, unit: "جلسة", skip: !hardAll().length }
+    { k: "hd", t: "تمرين على الصعب", got: td.hd || 0, need: hardNeed, go: () => session({ title: "كل الصعب", mode: "flags", ids: pickPrio(hardAll(), Math.min(30, hardN)), back: home }), unit: "سؤال من الصعب", skip: !hardN }
   ].filter(x => !x.skip);
   items.forEach(x => { x.done = x.got >= x.need || !!x.doneIf; });
   const nDone = items.filter(x => x.done).length, extra = (td.a || 0) - items.reduce((a, x) => a + (x.unit === "جلسة" || x.rest ? 0 : x.need), 0);
