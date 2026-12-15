@@ -44,8 +44,11 @@ const curDate = () => NOWT != null ? new Date(NOWT * 60000) : new Date();
 const DAY = 1440;
 const INT = [0, 1, 2, 4, 7, 14, 30, 60];
 const dstr = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const today = () => dstr(curDate());
-const dayOff = k => { const d = curDate(); d.setDate(d.getDate() - k); return dstr(d); };
+/* a "study day" starts at 4 AM, so studying past midnight still counts as the same day */
+const DAYH = 4;
+const studyDate = () => new Date(curDate().getTime() - DAYH * 3600000);
+const today = () => dstr(studyDate());
+const dayOff = k => { const d = studyDate(); d.setDate(d.getDate() - k); return dstr(d); };
 const hash01 = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };
 
 /* handlers: the ONLY place progress changes */
@@ -55,6 +58,7 @@ const H = {
   k: p => tick(p.ok, p.h),
   tr: p => track(p.s, p.ok, p.q),
   f: p => { const r = R(p.i); r[4] = p.v ? Math.max(1, r[4] || 0) : 0; r[9] = 0; },
+  hx: p => { R(p.i)[12] = 1; },
   hd: p => { const r = R(p.i); r[4] = Math.max(0, Math.min(3, p.v | 0)); r[9] = 0; },
   wd: p => { if (p.v) { P.wd[p.w] = { c: p.c || "", t: nowM(), l: p.l || 1 }; const id = wordItem(p.w); if (id && !(P.s[id] && P.s[id][0])) { const r = R(id), t = nowM(); r[0] = 1; r[6] = .5; r[7] = t; r[1] = t + 720; } } else delete P.wd[p.w]; },
   ms: p => { P.ms[p.m] = nowM(); (p.ids || []).forEach(i => { if (C.items[i]) grade(i, true, false, false, { real: 1 }); }); },
@@ -270,7 +274,7 @@ const isGramNode = n => !!(C.nodes[n] && C.nodes[n].kind === "gram");
 const isGramItem = id => !!(C.items[id] && (C.items[id].kind === "d" || isGramNode(C.items[id].node)));
 const GRAMGEN = new Set(["art", "prep", "pp"]);
 const isGramGen = g => !!(C.gens[g] && (GRAMGEN.has(g) || g.startsWith("conj") || isGramNode(C.gens[g].after)));
-const dayStart = () => { const d = curDate(); d.setHours(0, 0, 0, 0); return Math.floor(d.getTime() / 60000); };
+const dayStart = () => { const d = studyDate(); d.setHours(0, 0, 0, 0); return Math.floor(d.getTime() / 60000) + DAYH * 60; };
 function dayCat(cat, ok) { const d = P.days[today()] || (P.days[today()] = { a: 0, c: 0 }); d[cat] = (d[cat] || 0) + 1; if (ok) d[cat + "c"] = (d[cat + "c"] || 0) + 1; }
 function gStat(rule, ok) { const g = P.gstat[rule] || (P.gstat[rule] = { a: 0, c: 0, last: 0, rec: [] }); g.a++; if (ok) g.c++; g.last = nowM(); g.rec.push(ok ? 1 : 0); if (g.rec.length > 20) g.rec.shift(); }
 function grade(id, ok, soft, hes, p) {
@@ -285,10 +289,12 @@ function grade(id, ok, soft, hes, p) {
       const el = Math.max(0, (t - (r[7] || t)) / DAY), ratio = Math.min(1, el / S);
       let g = 2.6 * (hes ? .55 : 1) * (soft ? .7 : 1) * (p.real ? 1.3 : 1) / (1 + .2 * (r[8] || 0)) * (1 - .1 * (r[4] || 0));
       g = Math.max(1.15, g); S = Math.min(365, S * (1 + (g - 1) * Math.max(.15, ratio)));
+      /* hard things must keep showing up even when you get them right: cap their gap */
+      const cap = r[4] >= 3 ? 5 : r[4] === 2 ? 10 : r[4] === 1 ? 21 : (r[2] >= 3 && !r[12]) ? 21 : 365; S = Math.min(S, cap);
     }
     if (hes) r[5] = (r[5] || 0) + 1; else if (r[5]) r[5]--;
     r[9] = (r[9] || 0) + (hes ? 0 : 1);
-    if (r[9] >= 4 && r[4] > 0) { r[4]--; r[9] = 0; }
+    /* hard levels never drop by themselves — only you remove them */
     if (node && P.err[node] && P.err[node][id]) { const dk = today(), eo = P.errOk[id]; if (p.ty || (eo && eo !== dk)) { delete P.err[node][id]; delete P.errOk[id]; } else P.errOk[id] = dk; }
     r[11] = 0;
     r[1] = Math.max(t + Math.round(S * DAY), dayStart() + DAY); /* answered right today → not due again before tomorrow */
@@ -304,7 +310,7 @@ const isLeech = id => P.s[id] && (P.s[id][8] || 0) >= 6 && lvl(id) < 4;
 const confusedWith = id => Object.entries(P.conf).filter(([k, c]) => c.n >= 2 && k.split("|").includes(id)).map(([k]) => k.split("|").find(x => x !== id)).filter(x => C.items[x]);
 /* hard button: every tap raises the level (★ → ★★ → ★★★ → off). Levels also fall by themselves after 4 fluent right answers in a row */
 const STARS = n => n ? "★".repeat(n) : "";
-const hardBtn = id => { const n = hardLv(id); return `<button class="flag hardb" data-hd="${id}" aria-pressed="${!!n}" title="كل دوسة بتزوّد الصعوبة، والرابعة بتشيلها">صعبة <span class="st3">${STARS(n) || "☆"}</span></button>`; };
+const hardBtn = id => { const n = hardLv(id); return `<button class="flag hardb" data-hd="${id}" aria-pressed="${!!n}" title="كل دوسة بتزوّد الصعوبة، والرابعة بتشيلها. مابتتشالش لوحدها أبدًا">صعبة <span class="st3">${STARS(n) || "☆"}</span></button>`; };
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-hd]"); if (!b) return; e.preventDefault(); e.stopPropagation();
   const id = b.dataset.hd, v = (hardLv(id) + 1) % 4;
@@ -331,7 +337,7 @@ function tick(ok, hes) {
 const dueIds = () => { const t = nowM(); return Object.keys(P.s).filter(id => live(id) && P.s[id][0] > 0 && P.s[id][1] <= t); };
 const flagged = () => Object.keys(P.s).filter(id => live(id) && P.s[id][4]);
 /* the program decides by itself: wrong 3+ times and not solid yet */
-const autoHard = () => Object.keys(P.s).filter(id => live(id) && !P.s[id][4] && P.s[id][2] >= 3 && P.s[id][0] < 5 && !C.items[id].custom);
+const autoHard = () => Object.keys(P.s).filter(id => live(id) && !P.s[id][4] && P.s[id][2] >= 3 && !P.s[id][12] && !C.items[id].custom);
 const customIds = () => Object.keys(P.cu).filter(i => !P.cu[i].del).map(i => "c:" + i).filter(id => C.items[id]);
 const hardAll = () => uniqBy(flagged().concat(autoHard(), customIds()), x => x);
 const hardLv = id => (P.s[id] && P.s[id][4]) || 0;
@@ -1480,7 +1486,7 @@ function weakView() {
   const tough = new Set(mine.concat(auto));
   const grs = gramRows().map(r => ({ r, ex: r.its.filter(i => tough.has(i)) })).filter(x => x.r.st === "weak" || x.ex.length);
   const all = hardAll();
-  const row = id => { const it = C.items[id], r = P.s[id]; return `<tr><td><span class="it">${esc(it.kind === "d" ? it.full : it.it)}</span></td><td>${esc(it.kind === "d" ? it.exAr || "" : it.ar || "—")}</td><td class="small">${r ? `غلط ${r[2]} · صح ${r[3]}` : ""}</td><td>${it.custom ? `<button class="flag" data-cud="${id.slice(2)}">شيل</button>` : hardBtn(id)}</td></tr>`; };
+  const row = id => { const it = C.items[id], r = P.s[id]; return `<tr><td><span class="it">${esc(it.kind === "d" ? it.full : it.it)}</span></td><td>${esc(it.kind === "d" ? it.exAr || "" : it.ar || "—")}</td><td class="small">${r ? `غلط ${r[2]} · صح ${r[3]}` : ""}</td><td>${it.custom ? `<button class="flag" data-cud="${id.slice(2)}">شيل</button>` : hardBtn(id)}${!it.custom && !hardLv(id) && P.s[id] && P.s[id][2] >= 3 ? ` <button class="flag" data-hx="${id}">شيل</button>` : ""}</td></tr>`; };
   const sec = (t, sub, ids, empty) => `<section class="card"><h3>${t} <span class="small">(${ids.length})</span></h3><p class="small">${sub}</p>${ids.length ? `<div class="scroll"><table class="tbl"><tbody>${ids.map(row).join("")}</tbody></table></div>` : `<p class="mute">${empty}</p>`}</section>`;
   let h = nav("flags") + `<section class="card"><h1>المحفوظ ونقاط ضعفي</h1><p class="mute">قايمة واحدة ليها ٤ مصادر: ① اللي انت علّمته صعب، ② اللي البرنامج لقاك غلطت فيه ٣ مرات أو أكتر فحطّه لوحده، ③ اللي انت كتبته بإيدك، ④ قواعد الجرامر اللي بتقف معاك. كله بيدخل في نفس التمرين وفي المراجعة.</p>
   <div class="row"><button class="btn" id="wHard"${all.length ? "" : " disabled"}>تمرين على كل الصعب (${all.length})</button><button class="btn ghost" id="wWords"${wds.some(([l]) => meaningOf(l)) ? "" : " disabled"}>كلمات دوسة طويلة (${wds.length})</button><button class="btn ghost" id="wConf"${conf.length ? "" : " disabled"}>اللي بخلط بينه</button><button class="btn plain" id="wSheet"${all.length ? "" : " disabled"}>ورقة</button></div></section>`;
@@ -1489,8 +1495,8 @@ function weakView() {
   <div class="row"><button class="btn" id="cuAdd">ضيف</button><button class="btn plain" id="cuBulkT">لصق كذا سطر مرة واحدة</button></div>
   <div id="cuBulk" hidden><p class="small">كل سطر حاجة. افصل الإيطالي عن المعنى بـ <b>=</b> (مثال: <span dir="ltr">Che figata! = جامد!</span>). السطر اللي من غير = هيتضاف من غير معنى.</p><textarea id="cuLines" rows="6" dir="ltr"></textarea><div class="row"><button class="btn" id="cuBulkAdd">ضيف الكل</button></div></div></section>`;
   h += `<div class="grid2"><div>`;
-  h += sec("① علّمته انت", "كل دوسة على «صعبة» بتزوّد درجة (★ ★★ ★★★) والرابعة بتشيلها. لو بقيت ثابت فيها، البرنامج بينزّل الدرجة ويقولك.", mine, "مفيش.");
-  h += sec("② البرنامج لقاه لوحده", "غلطت فيها ٣ مرات أو أكتر ولسه مش ثابتة. بتخرج من هنا لوحدها لما تثبت (أو دوس صعبة عشان تنقلها لقايمتك).", auto, "مفيش — لسه ما فيش حاجة غلطت فيها ٣ مرات.");
+  h += sec("① علّمته انت", "كل دوسة على «صعبة» بتزوّد درجة (★ ★★ ★★★) والرابعة بتشيلها. مفيش حاجة بتتشال من هنا لوحدها أبدًا — وحتى لو جاوبتها صح كتير، بترجعلك كل ٣ أسابيع (★) أو ١٠ أيام (★★) أو ٥ أيام (★★★) على الأكتر.", mine, "مفيش.");
+  h += sec("② البرنامج لقاه لوحده", "غلطت فيها ٣ مرات أو أكتر. بتفضل هنا وبترجعلك كل ٣ أسابيع على الأكتر لحد ما انت تشيلها بإيدك (أو دوس صعبة عشان تنقلها لقايمتك بنجوم).", auto, "مفيش — لسه ما فيش حاجة غلطت فيها ٣ مرات.");
   h += sec("③ اللي كتبته بإيدك", "بتتراجع زي أي حاجة في الكورس.", cus, "لسه ما ضفتش حاجة.");
   h += `</div><div>`;
   h += `<section class="card"><h3>④ قواعد جرامر بتقف معاك <span class="small">(${grs.length})</span></h3>${grs.length ? grs.map(({ r, ex }) => `<div class="gbox"><div class="row" style="justify-content:space-between"><b class="it">${esc(r.n.title)}</b><span class="small">${r.racc != null ? `دقة ${r.racc}٪` : ""}</span></div><p class="small" style="margin:2px 0 6px">${esc(r.n.ar)}</p>${ex.slice(0, 4).map(i => `<div class="small">✗ ${I(C.items[i].full || C.items[i].it)}</div>`).join("")}<div class="row" style="margin-top:6px"><button class="btn sm ghost" data-node="${r.id}">افتح الدرس وذاكره</button><button class="btn sm plain" data-rule="${r.id}">تمرين على القاعدة دي</button></div></div>`).join("") : `<p class="mute">مفيش قاعدة ضعيفة دلوقتي.</p>`}</section>`;
@@ -1509,6 +1515,7 @@ function weakView() {
   on("#cuBulkAdd", () => { let n = 0; $("#cuLines").value.split(/\n+/).forEach(l => { const k = l.indexOf("="); n += k > 0 ? addOne(l.slice(0, k), l.slice(k + 1)) : addOne(l, ""); }); toast(`اتضاف ${n}`); weakView(); });
   app.querySelectorAll("[data-wrm]").forEach(b => b.onclick = () => { emit("wd", { w: b.dataset.wrm, v: 0 }); weakView(); });
   app.querySelectorAll("[data-cud]").forEach(b => b.onclick = () => { emit("cud", { i: b.dataset.cud }); weakView(); });
+  app.querySelectorAll("[data-hx]").forEach(b => b.onclick = () => { emit("hx", { i: b.dataset.hx }); weakView(); });
   app.querySelectorAll("[data-rule]").forEach(b => b.onclick = () => ruleDose(b.dataset.rule));
 }
 function ruleDose(g) {
