@@ -1,6 +1,6 @@
 /* Course registry. Content files call C.add / C.unit / C.gram / C.pack. */
 window.C = {
-  items: {}, nodes: {}, order: [], grammar: [], packs: [], sets: [], verbs: {}, gens: {},
+  items: {}, nodes: {}, order: [], grammar: [], packs: [], sets: [], phrs: [], verbs: {}, gens: {},
   add(arr, extra) {
     for (const o of arr) {
       Object.assign(o, extra || {});
@@ -17,7 +17,8 @@ window.C = {
   unit(u) { u.kind = u.kind || "unit"; this.nodes[u.id] = u; },
   gram(g) { g.kind = "gram"; this.nodes[g.id] = g; this.grammar.push(g.id); },
   pack(p) { p.kind = "pack"; this.nodes[p.id] = p; this.packs.push(p.id); },
-  set(p) { p.kind = "set"; this.nodes[p.id] = p; this.sets.push(p.id); }
+  set(p) { p.kind = "set"; this.nodes[p.id] = p; this.sets.push(p.id); },
+  phr(p) { p.kind = "phr"; this.nodes[p.id] = p; this.phrs.push(p.id); }
 };
 
 /* The full road to B1. Units not yet written show as "قريبًا". */
